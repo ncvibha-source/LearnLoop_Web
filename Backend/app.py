@@ -240,7 +240,6 @@ def upload_admin_test_video():
         return jsonify(success=False, message="The test video could not be saved. Check upload storage and try again."), 500
 
     session["admin_test_video"] = filename
-    session["admin_test_chapters"] = chapters
     return jsonify(success=True, title=title, filename=original, chapters=chapters,
                    preview_url=f"/api/admin/test-video/{filename}",
                    message="Test video uploaded. Preview it and try each chapter button.")
@@ -266,7 +265,6 @@ def clear_admin_test_video():
     if not is_admin_user(user):
         return jsonify(success=False, message="Administrator access is required."), 403
     filename = session.pop("admin_test_video", None)
-    session.pop("admin_test_chapters", None)
     if filename:
         try:
             os.remove(os.path.join(admin_test_video_dir(), filename))
