@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>LearnLoop Admin</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar"><a class="brand" href="/"><span class="brand-mark">↻</span> LearnLoop <small>Admin</small></a><nav><a href="/">Open platform</a></nav><div class="top-actions"><button class="btn ghost" id="adminLogout">Log out</button></div></header>
+<main class="admin-shell">
+<div class="admin-top"><div><span class="admin-kicker">Private control centre</span><h1 class="admin-title">Admin dashboard</h1><p class="admin-muted">Monitor LearnLoop activity and run pre-launch checks before inviting students.</p></div><div class="admin-actions"><button class="btn outline" id="refreshAdmin">Refresh data</button><button class="btn primary" id="runHealth">Run system checks</button></div></div>
+<section class="admin-grid" id="adminStats"><div class="admin-stat">Loading dashboard…</div></section>
+<section class="admin-panel"><div class="admin-top"><div><h2 class="admin-section-title">System health</h2><p class="admin-muted">Checks database connectivity, upload-directory access and admin configuration.</p></div><span class="admin-status" id="healthSummary">Not checked</span></div><div class="admin-checks" id="healthChecks"><p class="admin-empty">Run system checks to inspect this deployment.</p></div></section>
+<div class="admin-panels">
+<section class="admin-panel"><h2 class="admin-section-title">Recent signups</h2><div class="admin-table-wrap" id="adminUsers"><p class="admin-empty">Loading…</p></div></section>
+<section class="admin-panel"><h2 class="admin-section-title">Recent peer exchanges</h2><div class="admin-table-wrap" id="adminExchanges"><p class="admin-empty">Loading…</p></div></section>
+</div>
+<section class="admin-panel"><h2 class="admin-section-title">Recently uploaded learning videos</h2><div class="admin-table-wrap" id="adminVideos"><p class="admin-empty">Loading…</p></div></section>
+<section class="admin-panel" style="margin-top:18px"><h2 class="admin-section-title">Pre-launch test checklist</h2><p class="admin-muted">Run these end-to-end tests using separate student accounts before opening LearnLoop publicly.</p><div class="admin-checks">
+<div class="admin-check"><strong>1. Account flow <span class="admin-status">Manual</span></strong><p>Create a student account, log out, log back in, and confirm invalid credentials are rejected.</p></div>
+<div class="admin-check"><strong>2. Profiles and peer matching <span class="admin-status">Manual</span></strong><p>Use two accounts, add teach/learn skills, and confirm matching results are relevant.</p></div>
+<div class="admin-check"><strong>3. Peer exchange <span class="admin-status">Manual</span></strong><p>Send an exchange request, accept it from the second account, and confirm both accounts can see the exchange.</p></div>
+<div class="admin-check"><strong>4. Video chapters <span class="admin-status">Manual</span></strong><p>Upload a short test video with at least two timestamps. Confirm chapter buttons seek to the right moments and highlight the active chapter.</p></div>
+<div class="admin-check"><strong>5. Completion and certificates <span class="admin-status">Manual</span></strong><p>Complete the exchange from both accounts and verify that certificates are issued and their verification links work.</p></div>
+<div class="admin-check"><strong>6. Mobile and accessibility <span class="admin-status">Manual</span></strong><p>Test on a phone-sized screen, keyboard navigation, labels, and readable video controls.</p></div>
+</div></section>
+</main>
+<script src="{{ url_for('static', filename='admin.js') }}"></script>
+</body></html>
