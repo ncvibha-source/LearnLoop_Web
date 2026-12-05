@@ -78,6 +78,12 @@ CREATE TABLE IF NOT EXISTS lesson_completions (
     PRIMARY KEY (user_id, lesson_id)
 );
 
+CREATE TABLE IF NOT EXISTS exchange_video_views (
+    video_id BIGINT NOT NULL REFERENCES exchange_videos(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    completed_at TEXT DEFAULT CURRENT_TIMESTAMP::text,
+    PRIMARY KEY (video_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS exchange_completions (
     exchange_id BIGINT NOT NULL REFERENCES peer_exchanges(id) ON DELETE CASCADE,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
