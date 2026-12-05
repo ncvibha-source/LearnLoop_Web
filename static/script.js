@@ -4,6 +4,7 @@ let loginMode=false;
 function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600)}
 
 let isLoggedIn = false;
+let isAdmin = false;
 const publicPages = ["home", "how", "about"];
 function renderNavigation() {
  const nav = $("#siteNav");
@@ -18,7 +19,7 @@ function renderNavigation() {
    <a href="#profile">Teach a Skill</a>
    <a href="#workspace">My Workspace</a>
    <a href="#exchanges">My Skill Exchanges</a>\n   <a href="#certificates">Certificates</a>
-   <a href="#profile">My Profile</a>`;
+   <a href="#profile">My Profile</a>${isAdmin ? '<a href="/admin">Admin Panel</a>' : ''}`;
   actions.innerHTML = `<button class="btn ghost" id="logoutBtn">Log out</button>`;
   $("#logoutBtn").onclick = openLogoutConfirmation;
  } else {
@@ -39,7 +40,7 @@ async function performLogout(){
  if(button){button.disabled=true;button.textContent="Logging out…";}
  try{
   await api("/api/logout",{method:"POST",body:JSON.stringify({})});
-  isLoggedIn=false;closeLogoutConfirmation();renderNavigation();
+  isLoggedIn=false;isAdmin=false;closeLogoutConfirmation();renderNavigation();
   location.hash="#home";showPage();toast("You have been logged out.");
  }catch(err){toast(err.message);}
  finally{if(button){button.disabled=false;button.textContent="Yes, log out";}}
@@ -53,7 +54,8 @@ async function checkLoginState() {
  try {
   const data = await api("/api/me");
   isLoggedIn = !!data.logged_in;
- } catch (_) { isLoggedIn = false; }
+  isAdmin = !!data.is_admin;
+ } catch (_) { isLoggedIn = false; isAdmin = false; }
  renderNavigation();
  const requested = location.hash.slice(1);
  if (!isLoggedIn && requested && !publicPages.includes(requested)) {
@@ -83,7 +85,7 @@ async function api(url,opt={}){const r=await fetch(url,{headers:{"Content-Type":
 $("#authForm").onsubmit=async e=>{
  e.preventDefault();
  const body={name:$("#authName").value,email:$("#authEmail").value,password:$("#authPassword").value};
- try{const d=await api(loginMode?"/api/login":"/api/signup",{method:"POST",body:JSON.stringify(body)});isLoggedIn=true;renderNavigation();toast(d.message);$("#modal").classList.remove("show");$("#authPassword").value="";location.hash="#dashboard";loadDashboard();}catch(err){toast(err.message)}
+ try{const d=await api(loginMode?"/api/login":"/api/signup",{method:"POST",body:JSON.stringify(body)});isLoggedIn=true;const me=await api("/api/me");isAdmin=!!me.is_admin;renderNavigation();toast(d.message);$("#modal").classList.remove("show");$("#authPassword").value="";location.hash="#dashboard";loadDashboard();}catch(err){toast(err.message)}
 };
 
 function showPage(){
