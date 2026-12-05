@@ -16,3 +16,11 @@ IMPORTANT:
 - Video file bytes are still written to the local upload directory. Vercel's local filesystem is temporary, so video playback/uploads need a separate persistent storage migration to Supabase Storage before relying on them publicly.
 - Do not commit DATABASE_URL or SECRET_KEY to GitHub.
 - Keep your local SQLite database as a backup.
+
+
+4. Optional private administrator console
+   ADMIN_EMAILS = comma-separated email address(es) allowed to use /admin
+   Example: ADMIN_EMAILS = your-account-email@example.com
+   Only signed-in accounts whose email exactly matches this allowlist can open
+   the admin panel and its API endpoints. Never add this value to frontend code.
+   After setting ADMIN_EMAILS in Vercel, redeploy the project.
