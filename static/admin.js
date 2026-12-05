@@ -25,7 +25,7 @@ if(testForm){
       const data=await adminApi("/api/admin/test-video",{method:"POST",body:formData});
       testPlayer.pause();testPlayer.removeAttribute("src");testPlayer.load();
       testPlayer.src=data.preview_url;$("#adminTestVideoPreviewTitle").textContent=data.title;
-      const chapterBox=$("#adminTestVideoChapters");
+      const chapterBox=$("#adminTestVideoChapterButtons");
       chapterBox.innerHTML=data.chapters.map((chapter,index)=>'<div class="admin-check"><button type="button" class="btn outline admin-test-chapter" data-seconds="'+Number(chapter.seconds)+'">'+safe(chapter.timestamp)+' · '+safe(chapter.title)+'</button></div>').join("");
       chapterBox.querySelectorAll(".admin-test-chapter").forEach(button=>button.addEventListener("click",()=>{
         testPlayer.currentTime=Number(button.dataset.seconds);
