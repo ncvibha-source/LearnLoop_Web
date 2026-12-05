@@ -574,6 +574,14 @@ def upload_exchange_video(exchange_id):
     conn=db(); ex=exchange_for_user(conn,exchange_id,user["id"])
     if not ex: conn.close(); return jsonify(success=False,message="Exchange not found."),404
     if ex["status"]!="accepted": conn.close(); return jsonify(success=False,message="The other student must accept the exchange before videos can be uploaded."),403
+    # Limit each student to five videos for each skill within this exchange.
+    existing_count=conn.execute(
+        "SELECT COUNT(*) FROM exchange_videos WHERE exchange_id=? AND uploader_id=? AND LOWER(TRIM(skill))=LOWER(TRIM(?))",
+        (exchange_id,user["id"],skill)
+    ).fetchone()[0]
+    if existing_count>=5:
+        conn.close()
+        return jsonify(success=False,message=f"You have reached the 5-video limit for {skill} in this exchange. You can still upload videos for another skill."),409
     filename=f"exchange_{exchange_id}_{user['id']}_{uuid4().hex}.{ext}"
     try:
         video.save(os.path.join(UPLOAD_DIR,filename))
