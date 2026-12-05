@@ -16,6 +16,28 @@
 <section class="admin-panel"><h2 class="admin-section-title">Recent peer exchanges</h2><div class="admin-table-wrap" id="adminExchanges"><p class="admin-empty">Loading…</p></div></section>
 </div>
 <section class="admin-panel"><h2 class="admin-section-title">Recently uploaded learning videos</h2><div class="admin-table-wrap" id="adminVideos"><p class="admin-empty">Loading…</p></div></section>
+<section class="admin-panel" style="margin-top:18px" id="adminVideoTester">
+<h2 class="admin-section-title">Test Video Upload</h2>
+<p class="admin-muted">Upload a sample video here to test file handling, playback and timestamped chapters without creating a student exchange or adding a video to the student catalogue.</p>
+<form id="adminTestVideoForm" class="admin-video-form">
+<label for="adminTestVideoTitle">Test video title</label>
+<input id="adminTestVideoTitle" name="title" type="text" maxlength="120" placeholder="e.g. LearnLoop upload test" required>
+<label for="adminTestVideoFile">Choose video (MP4, WEBM, MOV or M4V; max 100 MB)</label>
+<input id="adminTestVideoFile" name="video" type="file" accept="video/mp4,video/webm,video/quicktime,.m4v" required>
+<label for="adminTestVideoChapters">Chapters — one per line</label>
+<textarea id="adminTestVideoChapters" name="chapters" rows="4" placeholder="00:00 | Introduction&#10;00:15 | Main topic&#10;00:30 | Summary" required></textarea>
+<p class="admin-muted">Use MM:SS or HH:MM:SS. Add at least two chapters in increasing timestamp order.</p>
+<button class="btn primary" id="adminTestVideoSubmit" type="submit">Upload test video</button>
+<button class="btn outline" id="adminTestVideoClear" type="button">Clear test upload</button>
+<p class="admin-muted" id="adminTestVideoStatus" role="status">No test video uploaded in this session.</p>
+</form>
+<div id="adminTestVideoPreview" hidden>
+<h3 class="admin-section-title" id="adminTestVideoPreviewTitle"></h3>
+<video id="adminTestVideoPlayer" controls playsinline style="display:block;width:100%;max-height:440px;background:#111;border-radius:12px"></video>
+<div id="adminTestVideoChapters" class="admin-checks" style="margin-top:12px"></div>
+</div>
+<p class="admin-muted">Note: this is a temporary admin-only diagnostic upload. It does not test the complete student exchange permissions or permanent cloud storage.</p>
+</section>
 <section class="admin-panel" style="margin-top:18px"><h2 class="admin-section-title">Pre-launch test checklist</h2><p class="admin-muted">Run these end-to-end tests using separate student accounts before opening LearnLoop publicly.</p><div class="admin-checks">
 <div class="admin-check"><strong>1. Account flow <span class="admin-status">Manual</span></strong><p>Create a student account, log out, log back in, and confirm invalid credentials are rejected.</p></div>
 <div class="admin-check"><strong>2. Profiles and peer matching <span class="admin-status">Manual</span></strong><p>Use two accounts, add teach/learn skills, and confirm matching results are relevant.</p></div>
