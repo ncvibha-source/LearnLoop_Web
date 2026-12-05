@@ -51,6 +51,12 @@ def init_db():
     conn = db()
     # Safe, idempotent migration for timestamped chapters on existing Supabase databases.
     conn.execute("ALTER TABLE exchange_videos ADD COLUMN IF NOT EXISTS chapters TEXT NOT NULL DEFAULT '[]'")
+    conn.execute("""CREATE TABLE IF NOT EXISTS exchange_video_views (
+        video_id BIGINT NOT NULL REFERENCES exchange_videos(id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        completed_at TEXT DEFAULT CURRENT_TIMESTAMP::text,
+        PRIMARY KEY (video_id, user_id)
+    )""")
     count = conn.execute("SELECT COUNT(*) FROM skills WHERE kind='catalog'").fetchone()[0]
     if count == 0:
         skills = [
@@ -524,6 +530,8 @@ def list_exchanges():
             video_item=dict(video_row)
             try: video_item["chapters"]=json.loads(video_item.get("chapters") or "[]")
             except (TypeError,ValueError): video_item["chapters"]=[]
+            watched=conn.execute("SELECT 1 FROM exchange_video_views WHERE video_id=? AND user_id=?",(video_item["id"],user["id"])).fetchone()
+            video_item["watched_by_me"]=bool(watched)
             item["videos"].append(video_item)
         result.append(item)
     conn.close(); return jsonify(success=True,exchanges=result)
@@ -593,6 +601,21 @@ def upload_exchange_video(exchange_id):
         except OSError: pass
         conn.close(); raise
     conn.close(); return jsonify(success=True,message="Video uploaded to your private skill exchange.")
+
+@app.post("/api/exchanges/<int:exchange_id>/videos/<int:video_id>/watched")
+def mark_exchange_video_watched(exchange_id,video_id):
+    user=current_user()
+    if not user: return jsonify(success=False,message="Please log in first."),401
+    conn=db()
+    ex=exchange_for_user(conn,exchange_id,user["id"])
+    video=conn.execute("SELECT uploader_id FROM exchange_videos WHERE id=? AND exchange_id=?",(video_id,exchange_id)).fetchone() if ex and ex["status"]=="accepted" else None
+    if not video:
+        conn.close(); return jsonify(success=False,message="Video not found in this accepted exchange."),404
+    if video["uploader_id"]==user["id"]:
+        conn.close(); return jsonify(success=False,message="You must watch your peer video, not your own."),403
+    conn.execute("INSERT INTO exchange_video_views(video_id,user_id) VALUES(?,?) ON CONFLICT(video_id,user_id) DO NOTHING",(video_id,user["id"]))
+    conn.commit(); conn.close()
+    return jsonify(success=True,message="Video marked as watched.")
 
 @app.get("/api/exchanges/<int:exchange_id>/videos/<int:video_id>")
 def watch_exchange_video(exchange_id,video_id):
@@ -773,8 +796,15 @@ def complete_exchange(exchange_id):
     if not user: return jsonify(success=False,message="Please log in first."),401
     conn=db(); ex=exchange_for_user(conn,exchange_id,user["id"])
     if not ex or ex["status"]!="accepted": conn.close(); return jsonify(success=False,message="Accepted exchange not found."),404
-    contributors=conn.execute("SELECT COUNT(DISTINCT uploader_id) FROM exchange_videos WHERE exchange_id=?",(exchange_id,)).fetchone()[0]
-    if contributors<2: conn.close(); return jsonify(success=False,message="Both students must upload a video first."),400
+    peer_id=ex["peer_id"] if ex["requester_id"]==user["id"] else ex["requester_id"]
+    peer_video_count=conn.execute("SELECT COUNT(*) FROM exchange_videos WHERE exchange_id=? AND uploader_id=?",(exchange_id,peer_id)).fetchone()[0]
+    if peer_video_count<1:
+        conn.close(); return jsonify(success=False,message="Your peer must upload at least one teaching video before you can complete this exchange."),400
+    unwatched=conn.execute("""SELECT COUNT(*) FROM exchange_videos v
+        LEFT JOIN exchange_video_views w ON w.video_id=v.id AND w.user_id=?
+        WHERE v.exchange_id=? AND v.uploader_id=? AND w.video_id IS NULL""",(user["id"],exchange_id,peer_id)).fetchone()[0]
+    if unwatched:
+        conn.close(); return jsonify(success=False,message=f"Watch all {peer_video_count} peer video(s) to the end before marking learning complete."),400
     conn.execute("INSERT INTO exchange_completions(exchange_id,user_id) VALUES(?,?) ON CONFLICT(exchange_id,user_id) DO NOTHING",(exchange_id,user["id"])); conn.commit()
     done=conn.execute("SELECT COUNT(*) FROM exchange_completions WHERE exchange_id=?",(exchange_id,)).fetchone()[0]
     if done>=2:
