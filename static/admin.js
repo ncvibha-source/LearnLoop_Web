@@ -7,3 +7,36 @@ async function loadOverview(){const data=await adminApi("/api/admin/overview");r
 async function runHealth(){const button=$("#runHealth");button.disabled=true;button.textContent="Checking…";try{const data=await adminApi("/api/admin/health");const failed=data.checks.some(c=>c.status!=="pass");$("#healthSummary").textContent=failed?"Issues found":"All checks passed";$("#healthSummary").className="admin-status "+(failed?"fail":"pass");$("#healthChecks").innerHTML=data.checks.map(c=>'<div class="admin-check"><strong>'+safe(c.name)+' <span class="admin-status '+safe(c.status)+'">'+safe(c.status)+'</span></strong><p>'+safe(c.detail)+'</p></div>').join("")}catch(error){$("#healthSummary").textContent="Check failed";$("#healthSummary").className="admin-status fail";$("#healthChecks").innerHTML='<p class="admin-empty">'+safe(error.message)+'</p>'}finally{button.disabled=false;button.textContent="Run system checks"}}
 async function refresh(){try{await loadOverview()}catch(error){document.querySelector("main").innerHTML='<section class="admin-panel"><h1>Could not load admin dashboard</h1><p>'+safe(error.message)+'</p><p>Check that your account email is listed in the Vercel ADMIN_EMAILS environment variable.</p><a href="/">Return to LearnLoop</a></section>'}}
 $("#refreshAdmin").addEventListener("click",refresh);$("#runHealth").addEventListener("click",runHealth);$("#adminLogout").addEventListener("click",async()=>{try{await adminApi("/api/logout",{method:"POST"});location.href="/"}catch(error){alert(error.message)}});refresh();
+
+const testForm=$("#adminTestVideoForm");
+if(testForm){
+  const testStatus=$("#adminTestVideoStatus");
+  const testPreview=$("#adminTestVideoPreview");
+  const testPlayer=$("#adminTestVideoPlayer");
+  const testSubmit=$("#adminTestVideoSubmit");
+  testForm.addEventListener("submit",async event=>{
+    event.preventDefault();
+    const file=$("#adminTestVideoFile").files[0];
+    if(!file){testStatus.textContent="Choose a video file first.";return}
+    if(file.size>100*1024*1024){testStatus.textContent="The video must be 100 MB or smaller.";return}
+    testSubmit.disabled=true;testSubmit.textContent="Uploading…";testStatus.textContent="Uploading and validating your test video…";
+    try{
+      const formData=new FormData(testForm);
+      const data=await adminApi("/api/admin/test-video",{method:"POST",body:formData});
+      testPlayer.pause();testPlayer.removeAttribute("src");testPlayer.load();
+      testPlayer.src=data.preview_url;$("#adminTestVideoPreviewTitle").textContent=data.title;
+      const chapterBox=$("#adminTestVideoChapters");
+      chapterBox.innerHTML=data.chapters.map((chapter,index)=>'<div class="admin-check"><button type="button" class="btn outline admin-test-chapter" data-seconds="'+Number(chapter.seconds)+'">'+safe(chapter.timestamp)+' · '+safe(chapter.title)+'</button></div>').join("");
+      chapterBox.querySelectorAll(".admin-test-chapter").forEach(button=>button.addEventListener("click",()=>{
+        testPlayer.currentTime=Number(button.dataset.seconds);
+        const playPromise=testPlayer.play();if(playPromise&&typeof playPromise.catch==="function")playPromise.catch(()=>{});
+      }));
+      testPreview.hidden=false;testStatus.textContent=data.message+" File: "+data.filename;
+    }catch(error){testStatus.textContent=error.message}
+    finally{testSubmit.disabled=false;testSubmit.textContent="Upload test video"}
+  });
+  $("#adminTestVideoClear").addEventListener("click",async()=>{
+    try{const data=await adminApi("/api/admin/test-video/clear",{method:"POST"});testPlayer.pause();testPlayer.removeAttribute("src");testPlayer.load();testPreview.hidden=true;testStatus.textContent=data.message;testForm.reset()}
+    catch(error){testStatus.textContent=error.message}
+  });
+}
