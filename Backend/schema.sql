@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS exchange_videos (
     title TEXT NOT NULL,
     filename TEXT NOT NULL,
     original_name TEXT NOT NULL,
+    chapters TEXT NOT NULL DEFAULT '[]',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP::text
 );
 
