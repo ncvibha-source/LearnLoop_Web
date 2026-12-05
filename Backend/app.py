@@ -1,6 +1,6 @@
 from flask import Flask, request, jsonify, session, render_template, send_from_directory, abort
 from werkzeug.security import generate_password_hash, check_password_hash
-import os, re, html
+import os, re, html, json
 import psycopg2
 from psycopg2.extras import DictCursor
 from werkzeug.utils import secure_filename
@@ -49,6 +49,8 @@ def db():
 def init_db():
     # All tables are created once in Supabase using Backend/schema.sql.
     conn = db()
+    # Safe, idempotent migration for timestamped chapters on existing Supabase databases.
+    conn.execute("ALTER TABLE exchange_videos ADD COLUMN IF NOT EXISTS chapters TEXT NOT NULL DEFAULT '[]'")
     count = conn.execute("SELECT COUNT(*) FROM skills WHERE kind='catalog'").fetchone()[0]
     if count == 0:
         skills = [
@@ -332,8 +334,13 @@ def list_exchanges():
     result=[]
     for row in rows:
         item=dict(row); item["is_requester"]=(row["requester_id"]==user["id"])
-        vids=conn.execute("SELECT id,uploader_id,skill,title,original_name,created_at FROM exchange_videos WHERE exchange_id=? ORDER BY created_at DESC",(row["id"],)).fetchall()
-        item["videos"]=[dict(v) for v in vids]
+        vids=conn.execute("SELECT id,uploader_id,skill,title,original_name,created_at,chapters FROM exchange_videos WHERE exchange_id=? ORDER BY created_at DESC",(row["id"],)).fetchall()
+        item["videos"]=[]
+        for video_row in vids:
+            video_item=dict(video_row)
+            try: video_item["chapters"]=json.loads(video_item.get("chapters") or "[]")
+            except (TypeError,ValueError): video_item["chapters"]=[]
+            item["videos"].append(video_item)
         result.append(item)
     conn.close(); return jsonify(success=True,exchanges=result)
 
@@ -358,8 +365,25 @@ def upload_exchange_video(exchange_id):
     video=request.files.get("video")
     title=request.form.get("title","").strip()
     skill=request.form.get("skill","").strip()
+    raw_chapters=request.form.get("chapters","").strip()
     if not video or not video.filename: return jsonify(success=False,message="Choose a video file first."),400
     if not title or not skill: return jsonify(success=False,message="Enter a video title and skill."),400
+    chapters=[]
+    for line_number,line in enumerate(raw_chapters.splitlines(),start=1):
+        if not line.strip(): continue
+        parts=line.split("|",1)
+        if len(parts)!=2 or not parts[1].strip():
+            return jsonify(success=False,message=f"Chapter line {line_number} must use: 00:00 | Topic name."),400
+        stamp=parts[0].strip()
+        match=re.fullmatch(r"(?:(\\d{1,2}):)?([0-5]?\\d):([0-5]\\d)",stamp)
+        if not match:
+            return jsonify(success=False,message=f"Invalid timestamp on chapter line {line_number}. Use MM:SS or HH:MM:SS."),400
+        hours=int(match.group(1) or 0); minutes=int(match.group(2)); seconds=int(match.group(3))
+        chapters.append({"timestamp":stamp,"seconds":hours*3600+minutes*60+seconds,"title":parts[1].strip()[:100]})
+    if len(chapters)<2:
+        return jsonify(success=False,message="Add at least two chapters so learners can jump between sections."),400
+    if any(chapters[i]["seconds"]<=chapters[i-1]["seconds"] for i in range(1,len(chapters))):
+        return jsonify(success=False,message="Chapter timestamps must be in increasing order."),400
     original=secure_filename(video.filename)
     ext=original.rsplit(".",1)[-1].lower() if "." in original else ""
     if ext not in ALLOWED_VIDEO_EXTENSIONS: return jsonify(success=False,message="Use MP4, WEBM, MOV or M4V video files."),400
@@ -369,8 +393,8 @@ def upload_exchange_video(exchange_id):
     filename=f"exchange_{exchange_id}_{user['id']}_{uuid4().hex}.{ext}"
     try:
         video.save(os.path.join(UPLOAD_DIR,filename))
-        conn.execute("INSERT INTO exchange_videos(exchange_id,uploader_id,skill,title,filename,original_name) VALUES(?,?,?,?,?,?)",
-                     (exchange_id,user["id"],skill,title,filename,original))
+        conn.execute("INSERT INTO exchange_videos(exchange_id,uploader_id,skill,title,filename,original_name,chapters) VALUES(?,?,?,?,?,?,?)",
+                     (exchange_id,user["id"],skill,title,filename,original,json.dumps(chapters)))
         conn.commit()
     except Exception:
         try: os.remove(os.path.join(UPLOAD_DIR,filename))
