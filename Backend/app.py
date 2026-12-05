@@ -78,6 +78,14 @@ def init_db():
     conn.close()
 
 
+def configured_admin_emails():
+    return {email.strip().lower() for email in os.environ.get("ADMIN_EMAILS", "").split(",") if email.strip()}
+
+
+def is_admin_user(user):
+    return bool(user and user["email"] and user["email"].strip().lower() in configured_admin_emails())
+
+
 def current_user():
     uid = session.get("user_id")
     if not uid:
@@ -90,6 +98,81 @@ def current_user():
 @app.route("/")
 def home():
     return render_template("index.html")
+
+
+@app.get("/admin")
+def admin_panel():
+    user = current_user()
+    if not user:
+        abort(401)
+    if not is_admin_user(user):
+        abort(403)
+    return render_template("admin.html")
+
+
+@app.get("/api/admin/overview")
+def admin_overview():
+    user = current_user()
+    if not user:
+        return jsonify(success=False, message="Please log in first."), 401
+    if not is_admin_user(user):
+        return jsonify(success=False, message="Administrator access is required."), 403
+
+    conn = db()
+    counts = {
+        "users": conn.execute("SELECT COUNT(*) FROM users").fetchone()[0],
+        "skills": conn.execute("SELECT COUNT(*) FROM skills").fetchone()[0],
+        "exchanges": conn.execute("SELECT COUNT(*) FROM peer_exchanges").fetchone()[0],
+        "videos": conn.execute("SELECT COUNT(*) FROM exchange_videos").fetchone()[0],
+        "certificates": conn.execute("SELECT COUNT(*) FROM certificates").fetchone()[0],
+        "lesson_completions": conn.execute("SELECT COUNT(*) FROM lesson_completions").fetchone()[0]
+    }
+    recent_users = conn.execute("SELECT id,name,email,created_at FROM users ORDER BY id DESC LIMIT 8").fetchall()
+    recent_exchanges = conn.execute("""SELECT e.id,e.status,e.created_at,a.name AS requester_name,b.name AS peer_name
+        FROM peer_exchanges e JOIN users a ON a.id=e.requester_id JOIN users b ON b.id=e.peer_id
+        ORDER BY e.id DESC LIMIT 8""").fetchall()
+    recent_videos = conn.execute("""SELECT v.id,v.exchange_id,v.title,v.skill,v.original_name,v.created_at,u.name AS uploader_name
+        FROM exchange_videos v JOIN users u ON u.id=v.uploader_id ORDER BY v.id DESC LIMIT 8""").fetchall()
+    conn.close()
+    return jsonify(success=True, counts=counts,
+        recent_users=[dict(row) for row in recent_users],
+        recent_exchanges=[dict(row) for row in recent_exchanges],
+        recent_videos=[dict(row) for row in recent_videos])
+
+
+@app.get("/api/admin/health")
+def admin_health():
+    user = current_user()
+    if not user:
+        return jsonify(success=False, message="Please log in first."), 401
+    if not is_admin_user(user):
+        return jsonify(success=False, message="Administrator access is required."), 403
+
+    checks = []
+    try:
+        conn = db()
+        conn.execute("SELECT 1").fetchone()
+        conn.close()
+        checks.append({"name": "Supabase database connection", "status": "pass", "detail": "Database query completed successfully."})
+    except Exception as exc:
+        app.logger.exception("Admin health check: database connection failed")
+        checks.append({"name": "Supabase database connection", "status": "fail", "detail": "Database connection failed. Check Vercel database settings."})
+    try:
+        probe_path = os.path.join(UPLOAD_DIR, ".learnloop-health-check")
+        with open(probe_path, "w", encoding="utf-8") as probe:
+            probe.write("ok")
+        os.remove(probe_path)
+        detail = "Upload directory is writable for this running instance."
+        if os.environ.get("VERCEL"):
+            detail += " Note: Vercel local files are temporary; use persistent object storage for production videos."
+        checks.append({"name": "Video upload directory", "status": "pass", "detail": detail})
+    except Exception:
+        app.logger.exception("Admin health check: upload directory failed")
+        checks.append({"name": "Video upload directory", "status": "fail", "detail": "The configured upload directory is not writable."})
+    checks.append({"name": "Admin allowlist", "status": "pass" if configured_admin_emails() else "fail",
+                   "detail": "ADMIN_EMAILS is configured." if configured_admin_emails() else "Set ADMIN_EMAILS in Vercel before launch."})
+    return jsonify(success=True, checks=checks)
+
 
 @app.get("/api/skills")
 def skills():
@@ -223,7 +306,7 @@ def me():
     conn=db()
     profile=conn.execute("SELECT * FROM profiles WHERE user_id=?",(user["id"],)).fetchone()
     conn.close()
-    return jsonify(logged_in=True,user=dict(user),profile=dict(profile) if profile else {})
+    return jsonify(logged_in=True,user=dict(user),profile=dict(profile) if profile else {},is_admin=is_admin_user(user))
 
 @app.post("/api/logout")
 def logout():
