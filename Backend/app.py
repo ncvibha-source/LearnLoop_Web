@@ -375,7 +375,7 @@ def upload_exchange_video(exchange_id):
         if len(parts)!=2 or not parts[1].strip():
             return jsonify(success=False,message=f"Chapter line {line_number} must use: 00:00 | Topic name."),400
         stamp=parts[0].strip()
-        match=re.fullmatch(r"(?:(\\d{1,2}):)?([0-5]?\\d):([0-5]\\d)",stamp)
+        match=re.fullmatch(r"(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)",stamp)
         if not match:
             return jsonify(success=False,message=f"Invalid timestamp on chapter line {line_number}. Use MM:SS or HH:MM:SS."),400
         hours=int(match.group(1) or 0); minutes=int(match.group(2)); seconds=int(match.group(3))
