@@ -174,6 +174,109 @@ def admin_health():
     return jsonify(success=True, checks=checks)
 
 
+
+def admin_test_video_dir():
+    path = os.path.join(UPLOAD_DIR, "admin-video-tests")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+@app.post("/api/admin/test-video")
+def upload_admin_test_video():
+    user = current_user()
+    if not user:
+        return jsonify(success=False, message="Please log in first."), 401
+    if not is_admin_user(user):
+        return jsonify(success=False, message="Administrator access is required."), 403
+
+    video = request.files.get("video")
+    title = request.form.get("title", "").strip()
+    raw_chapters = request.form.get("chapters", "").strip()
+    if not video or not video.filename:
+        return jsonify(success=False, message="Choose a video file first."), 400
+    if not title:
+        return jsonify(success=False, message="Enter a title for the test video."), 400
+
+    original = secure_filename(video.filename)
+    ext = original.rsplit(".", 1)[-1].lower() if "." in original else ""
+    if ext not in ALLOWED_VIDEO_EXTENSIONS:
+        return jsonify(success=False, message="Use MP4, WEBM, MOV or M4V video files."), 400
+
+    chapters = []
+    for line_number, line in enumerate(raw_chapters.splitlines(), start=1):
+        if not line.strip():
+            continue
+        parts = line.split("|", 1)
+        if len(parts) != 2 or not parts[1].strip():
+            return jsonify(success=False, message=f"Chapter line {line_number} must use: 00:00 | Topic name."), 400
+        stamp = parts[0].strip()
+        match = re.fullmatch(r"(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)", stamp)
+        if not match:
+            return jsonify(success=False, message=f"Invalid timestamp on chapter line {line_number}. Use MM:SS or HH:MM:SS."), 400
+        hours = int(match.group(1) or 0)
+        minutes = int(match.group(2))
+        seconds = int(match.group(3))
+        chapters.append({"timestamp": stamp, "seconds": hours * 3600 + minutes * 60 + seconds, "title": parts[1].strip()[:100]})
+    if len(chapters) < 2:
+        return jsonify(success=False, message="Add at least two chapters to test chapter navigation."), 400
+    if any(chapters[i]["seconds"] <= chapters[i - 1]["seconds"] for i in range(1, len(chapters))):
+        return jsonify(success=False, message="Chapter timestamps must be in increasing order."), 400
+
+    directory = admin_test_video_dir()
+    # Keep only the latest test file in this temporary admin-only area.
+    for old_name in os.listdir(directory):
+        old_path = os.path.join(directory, old_name)
+        if os.path.isfile(old_path):
+            try:
+                os.remove(old_path)
+            except OSError:
+                app.logger.warning("Could not remove previous admin test video: %s", old_name)
+
+    filename = f"admin_test_{uuid4().hex}.{ext}"
+    try:
+        video.save(os.path.join(directory, filename))
+    except Exception:
+        app.logger.exception("Admin test video upload failed")
+        return jsonify(success=False, message="The test video could not be saved. Check upload storage and try again."), 500
+
+    session["admin_test_video"] = filename
+    session["admin_test_chapters"] = chapters
+    return jsonify(success=True, title=title, filename=original, chapters=chapters,
+                   preview_url=f"/api/admin/test-video/{filename}",
+                   message="Test video uploaded. Preview it and try each chapter button.")
+
+
+@app.get("/api/admin/test-video/<filename>")
+def preview_admin_test_video(filename):
+    user = current_user()
+    if not user:
+        return jsonify(success=False, message="Please log in first."), 401
+    if not is_admin_user(user):
+        return jsonify(success=False, message="Administrator access is required."), 403
+    if filename != session.get("admin_test_video") or not re.fullmatch(r"admin_test_[a-f0-9]+\.(mp4|webm|mov|m4v)", filename):
+        abort(404)
+    return send_from_directory(admin_test_video_dir(), filename, conditional=True)
+
+
+@app.post("/api/admin/test-video/clear")
+def clear_admin_test_video():
+    user = current_user()
+    if not user:
+        return jsonify(success=False, message="Please log in first."), 401
+    if not is_admin_user(user):
+        return jsonify(success=False, message="Administrator access is required."), 403
+    filename = session.pop("admin_test_video", None)
+    session.pop("admin_test_chapters", None)
+    if filename:
+        try:
+            os.remove(os.path.join(admin_test_video_dir(), filename))
+        except FileNotFoundError:
+            pass
+        except OSError:
+            app.logger.warning("Could not remove admin test video: %s", filename)
+    return jsonify(success=True, message="Admin test video cleared.")
+
+
 @app.get("/api/skills")
 def skills():
     q = request.args.get("q","").strip().lower()
