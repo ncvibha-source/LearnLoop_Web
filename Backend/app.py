@@ -1,6 +1,6 @@
-from flask import Flask, request, jsonify, session, render_template, send_from_directory, abort
+from flask import Flask, request, jsonify, session, render_template, send_from_directory, abort, redirect
 from werkzeug.security import generate_password_hash, check_password_hash
-import os, re, html, json
+import os, re, html, json, urllib.request, urllib.error
 import psycopg2
 from psycopg2.extras import DictCursor
 from werkzeug.utils import secure_filename
@@ -19,6 +19,46 @@ UPLOAD_DIR = os.environ.get("UPLOAD_DIR") or ("/tmp/learnloop-uploads" if os.env
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 ALLOWED_VIDEO_EXTENSIONS = {"mp4", "webm", "mov", "m4v"}
 app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024
+
+
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+VIDEO_BUCKET = os.environ.get("SUPABASE_VIDEO_BUCKET", "file_uploads")
+VIDEO_MAX_BYTES = 50 * 1024 * 1024
+
+
+def storage_request(method, storage_path, payload=None):
+    """Call Supabase Storage using the server-only service role key."""
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise RuntimeError("Video storage is not configured. Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel.")
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(
+        f"{SUPABASE_URL}/storage/v1{storage_path}",
+        data=body,
+        method=method,
+        headers={
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "Content-Type": "application/json"
+        }
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            raw = response.read()
+            return json.loads(raw.decode("utf-8")) if raw else {}
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")[:500]
+        app.logger.error("Supabase Storage request failed (%s): %s", error.code, detail)
+        raise RuntimeError("Supabase Storage could not complete the request. Check the bucket and storage settings.")
+
+
+def create_video_download_url(storage_path):
+    result = storage_request("POST", f"/object/sign/{VIDEO_BUCKET}/{storage_path}", {"expiresIn": 3600})
+    signed = result.get("signedURL") or result.get("signedUrl")
+    if not signed:
+        raise RuntimeError("Supabase did not return a signed video URL.")
+    return signed if signed.startswith("http") else f"{SUPABASE_URL}/storage/v1{signed}"
+
 
 class DatabaseConnection:
     """Small compatibility wrapper around PostgreSQL for LearnLoop queries."""
@@ -550,57 +590,113 @@ def respond_exchange(exchange_id):
     conn.execute("UPDATE peer_exchanges SET status=? WHERE id=?",(status,exchange_id)); conn.commit(); conn.close()
     return jsonify(success=True,message="Exchange accepted. You can now share videos." if action=="accept" else "Exchange request declined.")
 
-@app.post("/api/exchanges/<int:exchange_id>/videos")
-def upload_exchange_video(exchange_id):
-    user=current_user()
-    if not user: return jsonify(success=False,message="Please log in first."),401
-    video=request.files.get("video")
-    title=request.form.get("title","").strip()
-    skill=request.form.get("skill","").strip()
-    raw_chapters=request.form.get("chapters","").strip()
-    if not video or not video.filename: return jsonify(success=False,message="Choose a video file first."),400
-    if not title or not skill: return jsonify(success=False,message="Enter a video title and skill."),400
-    chapters=[]
-    for line_number,line in enumerate(raw_chapters.splitlines(),start=1):
-        if not line.strip(): continue
-        parts=line.split("|",1)
-        if len(parts)!=2 or not parts[1].strip():
-            return jsonify(success=False,message=f"Chapter line {line_number} must use: 00:00 | Topic name."),400
-        stamp=parts[0].strip()
-        match=re.fullmatch(r"(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)",stamp)
-        if not match:
-            return jsonify(success=False,message=f"Invalid timestamp on chapter line {line_number}. Use MM:SS or HH:MM:SS."),400
-        hours=int(match.group(1) or 0); minutes=int(match.group(2)); seconds=int(match.group(3))
-        chapters.append({"timestamp":stamp,"seconds":hours*3600+minutes*60+seconds,"title":parts[1].strip()[:100]})
-    if len(chapters)<2:
-        return jsonify(success=False,message="Add at least two chapters so learners can jump between sections."),400
-    if any(chapters[i]["seconds"]<=chapters[i-1]["seconds"] for i in range(1,len(chapters))):
-        return jsonify(success=False,message="Chapter timestamps must be in increasing order."),400
-    original=secure_filename(video.filename)
-    ext=original.rsplit(".",1)[-1].lower() if "." in original else ""
-    if ext not in ALLOWED_VIDEO_EXTENSIONS: return jsonify(success=False,message="Use MP4, WEBM, MOV or M4V video files."),400
-    conn=db(); ex=exchange_for_user(conn,exchange_id,user["id"])
-    if not ex: conn.close(); return jsonify(success=False,message="Exchange not found."),404
-    if ex["status"]!="accepted": conn.close(); return jsonify(success=False,message="The other student must accept the exchange before videos can be uploaded."),403
-    # Limit each student to five videos for each skill within this exchange.
-    existing_count=conn.execute(
-        "SELECT COUNT(*) FROM exchange_videos WHERE exchange_id=? AND uploader_id=? AND LOWER(TRIM(skill))=LOWER(TRIM(?))",
-        (exchange_id,user["id"],skill)
-    ).fetchone()[0]
-    if existing_count>=5:
-        conn.close()
-        return jsonify(success=False,message=f"You have reached the 5-video limit for {skill} in this exchange. You can still upload videos for another skill."),409
-    filename=f"exchange_{exchange_id}_{user['id']}_{uuid4().hex}.{ext}"
+@app.post("/api/exchanges/<int:exchange_id>/videos/upload-url")
+def create_exchange_video_upload_url(exchange_id):
+    user = current_user()
+    if not user:
+        return jsonify(success=False, message="Please log in first."), 401
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title", "")).strip()
+    skill = str(data.get("skill", "")).strip()
+    original = secure_filename(str(data.get("filename", "")))
+    content_type = str(data.get("content_type", "")).lower()
     try:
-        video.save(os.path.join(UPLOAD_DIR,filename))
+        file_size = int(data.get("file_size", 0))
+    except (TypeError, ValueError):
+        file_size = 0
+    chapters = []
+    raw_chapters = str(data.get("chapters", "")).strip()
+    if not title or not skill or not original:
+        return jsonify(success=False, message="Enter a video title, skill and choose a video file."), 400
+    if file_size <= 0 or file_size > VIDEO_MAX_BYTES:
+        return jsonify(success=False, message="Choose a video smaller than 50 MB for the current Supabase Free storage limit."), 413
+    ext = original.rsplit(".", 1)[-1].lower() if "." in original else ""
+    if ext not in ALLOWED_VIDEO_EXTENSIONS:
+        return jsonify(success=False, message="Use MP4, WEBM, MOV or M4V video files."), 400
+    allowed_types = {"video/mp4", "video/webm", "video/quicktime", "video/x-m4v", "application/octet-stream"}
+    if content_type and content_type not in allowed_types:
+        return jsonify(success=False, message="The selected file type is not supported."), 400
+    for line_number, line in enumerate(raw_chapters.splitlines(), start=1):
+        if not line.strip():
+            continue
+        parts = line.split("|", 1)
+        if len(parts) != 2 or not parts[1].strip():
+            return jsonify(success=False, message=f"Chapter line {line_number} must use: 00:00 | Topic name."), 400
+        stamp = parts[0].strip()
+        match = re.fullmatch(r"(?:(\\d{1,2}):)?([0-5]?\\d):([0-5]\\d)", stamp)
+        if not match:
+            return jsonify(success=False, message=f"Invalid timestamp on chapter line {line_number}. Use MM:SS or HH:MM:SS."), 400
+        hours = int(match.group(1) or 0); minutes = int(match.group(2)); seconds = int(match.group(3))
+        chapters.append({"timestamp": stamp, "seconds": hours * 3600 + minutes * 60 + seconds, "title": parts[1].strip()[:100]})
+    if len(chapters) < 2:
+        return jsonify(success=False, message="Add at least two chapters so learners can jump between sections."), 400
+    if any(chapters[i]["seconds"] <= chapters[i-1]["seconds"] for i in range(1, len(chapters))):
+        return jsonify(success=False, message="Chapter timestamps must be in increasing order."), 400
+    conn = db()
+    ex = exchange_for_user(conn, exchange_id, user["id"])
+    if not ex:
+        conn.close(); return jsonify(success=False, message="Exchange not found."), 404
+    if ex["status"] != "accepted":
+        conn.close(); return jsonify(success=False, message="The other student must accept the exchange before videos can be uploaded."), 403
+    existing_count = conn.execute(
+        "SELECT COUNT(*) FROM exchange_videos WHERE exchange_id=? AND uploader_id=? AND LOWER(TRIM(skill))=LOWER(TRIM(?))",
+        (exchange_id, user["id"], skill)
+    ).fetchone()[0]
+    conn.close()
+    if existing_count >= 5:
+        return jsonify(success=False, message=f"You have reached the 5-video limit for {skill} in this exchange."), 409
+    storage_path = f"exchange-storage/{exchange_id}/{user['id']}/{uuid4().hex}.{ext}"
+    try:
+        result = storage_request("POST", f"/object/upload/sign/{VIDEO_BUCKET}/{storage_path}", {})
+        token = result.get("token")
+        if not token:
+            raise RuntimeError("Supabase did not return an upload token.")
+        upload_url = f"{SUPABASE_URL}/storage/v1/object/upload/sign/{VIDEO_BUCKET}/{storage_path}?token={token}"
+    except Exception as error:
+        app.logger.exception("Could not create signed video upload URL")
+        return jsonify(success=False, message=str(error) if "not configured" in str(error) else "Could not prepare secure video upload. Check Supabase Storage configuration."), 503
+    return jsonify(success=True, upload_url=upload_url, storage_path=storage_path,
+                   title=title, skill=skill, original_name=original, chapters=chapters,
+                   content_type=content_type or "application/octet-stream")
+
+
+@app.post("/api/exchanges/<int:exchange_id>/videos/complete-upload")
+def complete_exchange_video_upload(exchange_id):
+    user = current_user()
+    if not user:
+        return jsonify(success=False, message="Please log in first."), 401
+    data = request.get_json(silent=True) or {}
+    storage_path = str(data.get("storage_path", ""))
+    if not re.fullmatch(rf"exchange-storage/{exchange_id}/{user['id']}/[a-f0-9]+\\.(mp4|webm|mov|m4v)", storage_path):
+        return jsonify(success=False, message="Invalid upload reference."), 400
+    title = str(data.get("title", "")).strip()[:100]
+    skill = str(data.get("skill", "")).strip()[:80]
+    original = secure_filename(str(data.get("original_name", "")))
+    chapters = data.get("chapters")
+    if not title or not skill or not original or not isinstance(chapters, list) or len(chapters) < 2:
+        return jsonify(success=False, message="Video details are incomplete. Please try uploading again."), 400
+    conn = db()
+    ex = exchange_for_user(conn, exchange_id, user["id"])
+    if not ex or ex["status"] != "accepted":
+        conn.close(); return jsonify(success=False, message="Accepted exchange not found."), 404
+    existing_count = conn.execute(
+        "SELECT COUNT(*) FROM exchange_videos WHERE exchange_id=? AND uploader_id=? AND LOWER(TRIM(skill))=LOWER(TRIM(?))",
+        (exchange_id, user["id"], skill)
+    ).fetchone()[0]
+    if existing_count >= 5:
+        conn.close(); return jsonify(success=False, message="You have reached the 5-video limit for this skill."), 409
+    try:
+        storage_request("HEAD", f"/object/{VIDEO_BUCKET}/{storage_path}")
         conn.execute("INSERT INTO exchange_videos(exchange_id,uploader_id,skill,title,filename,original_name,chapters) VALUES(?,?,?,?,?,?,?)",
-                     (exchange_id,user["id"],skill,title,filename,original,json.dumps(chapters)))
+                     (exchange_id, user["id"], skill, title, storage_path, original, json.dumps(chapters)))
         conn.commit()
     except Exception:
-        try: os.remove(os.path.join(UPLOAD_DIR,filename))
-        except OSError: pass
-        conn.close(); raise
-    conn.close(); return jsonify(success=True,message="Video uploaded to your private skill exchange.")
+        conn.close()
+        app.logger.exception("Could not finalize uploaded video")
+        return jsonify(success=False, message="The video reached storage, but LearnLoop could not save its details. Please contact the admin before retrying."), 500
+    conn.close()
+    return jsonify(success=True, message="Video uploaded to your private skill exchange.")
+
 
 @app.post("/api/exchanges/<int:exchange_id>/videos/<int:video_id>/watched")
 def mark_exchange_video_watched(exchange_id,video_id):
@@ -625,6 +721,12 @@ def watch_exchange_video(exchange_id,video_id):
     video=conn.execute("SELECT filename FROM exchange_videos WHERE id=? AND exchange_id=?",(video_id,exchange_id)).fetchone() if ex and ex["status"]=="accepted" else None
     conn.close()
     if not video: abort(404)
+    if str(video["filename"]).startswith("exchange-storage/"):
+        try:
+            return redirect(create_video_download_url(video["filename"]))
+        except Exception:
+            app.logger.exception("Could not create signed video playback URL")
+            return jsonify(success=False, message="Video playback is temporarily unavailable."), 503
     return send_from_directory(UPLOAD_DIR,video["filename"],conditional=True)
 
 
