@@ -365,24 +365,6 @@ def clear_admin_test_video():
     return jsonify(success=True, message="Admin test video cleared from private storage.")
 
 
-@app.post("/api/admin/test-video/clear")
-def clear_admin_test_video():
-    user = current_user()
-    if not user:
-        return jsonify(success=False, message="Please log in first."), 401
-    if not is_admin_user(user):
-        return jsonify(success=False, message="Administrator access is required."), 403
-    filename = session.pop("admin_test_video", None)
-    if filename:
-        try:
-            os.remove(os.path.join(admin_test_video_dir(), filename))
-        except FileNotFoundError:
-            pass
-        except OSError:
-            app.logger.warning("Could not remove admin test video: %s", filename)
-    return jsonify(success=True, message="Admin test video cleared.")
-
-
 @app.get("/api/skills")
 def skills():
     q = request.args.get("q","").strip().lower()
