@@ -221,86 +221,148 @@ def admin_health():
 
 
 
-def admin_test_video_dir():
-    path = os.path.join(UPLOAD_DIR, "admin-video-tests")
-    os.makedirs(path, exist_ok=True)
-    return path
-
-
-@app.post("/api/admin/test-video")
-def upload_admin_test_video():
-    user = current_user()
-    if not user:
-        return jsonify(success=False, message="Please log in first."), 401
-    if not is_admin_user(user):
-        return jsonify(success=False, message="Administrator access is required."), 403
-
-    video = request.files.get("video")
-    title = request.form.get("title", "").strip()
-    raw_chapters = request.form.get("chapters", "").strip()
-    if not video or not video.filename:
-        return jsonify(success=False, message="Choose a video file first."), 400
-    if not title:
-        return jsonify(success=False, message="Enter a title for the test video."), 400
-
-    original = secure_filename(video.filename)
-    ext = original.rsplit(".", 1)[-1].lower() if "." in original else ""
-    if ext not in ALLOWED_VIDEO_EXTENSIONS:
-        return jsonify(success=False, message="Use MP4, WEBM, MOV or M4V video files."), 400
-
+def parse_video_chapters(raw_chapters, minimum=2):
     chapters = []
-    for line_number, line in enumerate(raw_chapters.splitlines(), start=1):
+    for line_number, line in enumerate(str(raw_chapters or "").splitlines(), start=1):
         if not line.strip():
             continue
         parts = line.split("|", 1)
         if len(parts) != 2 or not parts[1].strip():
-            return jsonify(success=False, message=f"Chapter line {line_number} must use: 00:00 | Topic name."), 400
+            raise ValueError(f"Chapter line {line_number} must use: 00:00 | Topic name.")
         stamp = parts[0].strip()
-        match = re.fullmatch(r"(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)", stamp)
+        match = re.fullmatch(r"(?:(\\d{1,2}):)?([0-5]?\\d):([0-5]\\d)", stamp)
         if not match:
-            return jsonify(success=False, message=f"Invalid timestamp on chapter line {line_number}. Use MM:SS or HH:MM:SS."), 400
+            raise ValueError(f"Invalid timestamp on chapter line {line_number}. Use MM:SS or HH:MM:SS.")
         hours = int(match.group(1) or 0)
         minutes = int(match.group(2))
         seconds = int(match.group(3))
         chapters.append({"timestamp": stamp, "seconds": hours * 3600 + minutes * 60 + seconds, "title": parts[1].strip()[:100]})
-    if len(chapters) < 2:
-        return jsonify(success=False, message="Add at least two chapters to test chapter navigation."), 400
+    if len(chapters) < minimum:
+        raise ValueError("Add at least two chapters to test chapter navigation.")
     if any(chapters[i]["seconds"] <= chapters[i - 1]["seconds"] for i in range(1, len(chapters))):
-        return jsonify(success=False, message="Chapter timestamps must be in increasing order."), 400
-
-    directory = admin_test_video_dir()
-    # Keep only the latest test file in this temporary admin-only area.
-    for old_name in os.listdir(directory):
-        old_path = os.path.join(directory, old_name)
-        if os.path.isfile(old_path):
-            try:
-                os.remove(old_path)
-            except OSError:
-                app.logger.warning("Could not remove previous admin test video: %s", old_name)
-
-    filename = f"admin_test_{uuid4().hex}.{ext}"
-    try:
-        video.save(os.path.join(directory, filename))
-    except Exception:
-        app.logger.exception("Admin test video upload failed")
-        return jsonify(success=False, message="The test video could not be saved. Check upload storage and try again."), 500
-
-    session["admin_test_video"] = filename
-    return jsonify(success=True, title=title, filename=original, chapters=chapters,
-                   preview_url=f"/api/admin/test-video/{filename}",
-                   message="Test video uploaded. Preview it and try each chapter button.")
+        raise ValueError("Chapter timestamps must be in increasing order.")
+    return chapters
 
 
-@app.get("/api/admin/test-video/<filename>")
-def preview_admin_test_video(filename):
+@app.post("/api/admin/test-video/upload-url")
+def create_admin_test_video_upload_url():
     user = current_user()
     if not user:
         return jsonify(success=False, message="Please log in first."), 401
     if not is_admin_user(user):
         return jsonify(success=False, message="Administrator access is required."), 403
-    if filename != session.get("admin_test_video") or not re.fullmatch(r"admin_test_[a-f0-9]+\.(mp4|webm|mov|m4v)", filename):
-        abort(404)
-    return send_from_directory(admin_test_video_dir(), filename, conditional=True)
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title", "")).strip()[:120]
+    original = secure_filename(str(data.get("filename", "")))
+    content_type = str(data.get("content_type", "")).lower()
+    try:
+        file_size = int(data.get("file_size", 0))
+    except (TypeError, ValueError):
+        file_size = 0
+    if not title or not original:
+        return jsonify(success=False, message="Enter a title and choose a video file."), 400
+    if file_size <= 0 or file_size > VIDEO_MAX_BYTES:
+        return jsonify(success=False, message="Choose a video no larger than 50 MB."), 413
+    ext = original.rsplit(".", 1)[-1].lower() if "." in original else ""
+    if ext not in ALLOWED_VIDEO_EXTENSIONS:
+        return jsonify(success=False, message="Use MP4, WEBM, MOV or M4V video files."), 400
+    allowed_types = {"video/mp4", "video/webm", "video/quicktime", "video/x-m4v", "application/octet-stream"}
+    if content_type and content_type not in allowed_types:
+        return jsonify(success=False, message="The selected file type is not supported."), 400
+    try:
+        chapters = parse_video_chapters(data.get("chapters", ""))
+    except ValueError as error:
+        return jsonify(success=False, message=str(error)), 400
+    storage_path = f"admin-tests/{user['id']}/{uuid4().hex}.{ext}"
+    try:
+        result = storage_request("POST", f"/object/upload/sign/{VIDEO_BUCKET}/{storage_path}", {})
+        token = result.get("token")
+        if not token:
+            raise RuntimeError("Supabase did not return an upload token.")
+        upload_url = f"{SUPABASE_URL}/storage/v1/object/upload/sign/{VIDEO_BUCKET}/{storage_path}?token={token}"
+    except Exception:
+        app.logger.exception("Could not prepare admin test video upload")
+        return jsonify(success=False, message="Could not prepare secure test upload. Check Supabase Storage configuration."), 503
+    return jsonify(success=True, upload_url=upload_url, storage_path=storage_path,
+                   title=title, filename=original, content_type=content_type or "application/octet-stream",
+                   chapters=chapters)
+
+
+@app.post("/api/admin/test-video/complete-upload")
+def complete_admin_test_video_upload():
+    user = current_user()
+    if not user:
+        return jsonify(success=False, message="Please log in first."), 401
+    if not is_admin_user(user):
+        return jsonify(success=False, message="Administrator access is required."), 403
+    data = request.get_json(silent=True) or {}
+    storage_path = str(data.get("storage_path", ""))
+    if not re.fullmatch(rf"admin-tests/{user['id']}/[a-f0-9]+\\.(mp4|webm|mov|m4v)", storage_path):
+        return jsonify(success=False, message="Invalid test upload reference."), 400
+    title = str(data.get("title", "")).strip()[:120]
+    original = secure_filename(str(data.get("filename", "")))
+    chapters = data.get("chapters")
+    if not title or not original or not isinstance(chapters, list) or len(chapters) < 2:
+        return jsonify(success=False, message="Test video details are incomplete."), 400
+    try:
+        storage_request("GET", f"/object/info/{VIDEO_BUCKET}/{storage_path}")
+        preview_url = create_video_download_url(storage_path)
+    except Exception:
+        app.logger.exception("Could not verify admin test video in storage")
+        return jsonify(success=False, message="The video could not be verified in Supabase Storage."), 503
+    previous_path = session.get("admin_test_video_path")
+    if previous_path and previous_path != storage_path:
+        try:
+            storage_request("DELETE", f"/object/{VIDEO_BUCKET}/{previous_path}")
+        except Exception:
+            app.logger.warning("Could not remove previous admin test video from storage")
+    session["admin_test_video_path"] = storage_path
+    session["admin_test_video_title"] = title
+    session["admin_test_video_filename"] = original
+    session["admin_test_video_chapters"] = chapters
+    return jsonify(success=True, title=title, filename=original, chapters=chapters,
+                   preview_url=preview_url,
+                   message="Test video uploaded to private Supabase Storage. Preview it and try each chapter button.")
+
+
+@app.get("/api/admin/test-video/preview")
+def get_admin_test_video_preview():
+    user = current_user()
+    if not user:
+        return jsonify(success=False, message="Please log in first."), 401
+    if not is_admin_user(user):
+        return jsonify(success=False, message="Administrator access is required."), 403
+    storage_path = session.get("admin_test_video_path")
+    if not storage_path or not re.fullmatch(rf"admin-tests/{user['id']}/[a-f0-9]+\\.(mp4|webm|mov|m4v)", storage_path):
+        return jsonify(success=False, message="No test video is saved in this session."), 404
+    try:
+        return jsonify(success=True, title=session.get("admin_test_video_title", "Test video"),
+                       filename=session.get("admin_test_video_filename", ""),
+                       chapters=session.get("admin_test_video_chapters", []),
+                       preview_url=create_video_download_url(storage_path))
+    except Exception:
+        app.logger.exception("Could not create admin test video preview URL")
+        return jsonify(success=False, message="Test video preview is temporarily unavailable."), 503
+
+
+@app.post("/api/admin/test-video/clear")
+def clear_admin_test_video():
+    user = current_user()
+    if not user:
+        return jsonify(success=False, message="Please log in first."), 401
+    if not is_admin_user(user):
+        return jsonify(success=False, message="Administrator access is required."), 403
+    storage_path = session.pop("admin_test_video_path", None)
+    session.pop("admin_test_video_title", None)
+    session.pop("admin_test_video_filename", None)
+    session.pop("admin_test_video_chapters", None)
+    if storage_path:
+        try:
+            storage_request("DELETE", f"/object/{VIDEO_BUCKET}/{storage_path}")
+        except Exception:
+            app.logger.exception("Could not clear admin test video from Supabase Storage")
+            return jsonify(success=False, message="Could not delete the test video from Supabase Storage."), 503
+    return jsonify(success=True, message="Admin test video cleared from private storage.")
 
 
 @app.post("/api/admin/test-video/clear")
