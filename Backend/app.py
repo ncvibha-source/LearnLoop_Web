@@ -623,7 +623,7 @@ def create_exchange_video_upload_url(exchange_id):
         if len(parts) != 2 or not parts[1].strip():
             return jsonify(success=False, message=f"Chapter line {line_number} must use: 00:00 | Topic name."), 400
         stamp = parts[0].strip()
-        match = re.fullmatch(r"(?:(\\d{1,2}):)?([0-5]?\\d):([0-5]\\d)", stamp)
+        match = re.fullmatch(r"(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)", stamp)
         if not match:
             return jsonify(success=False, message=f"Invalid timestamp on chapter line {line_number}. Use MM:SS or HH:MM:SS."), 400
         hours = int(match.group(1) or 0); minutes = int(match.group(2)); seconds = int(match.group(3))
@@ -686,7 +686,7 @@ def complete_exchange_video_upload(exchange_id):
     if existing_count >= 5:
         conn.close(); return jsonify(success=False, message="You have reached the 5-video limit for this skill."), 409
     try:
-        storage_request("HEAD", f"/object/{VIDEO_BUCKET}/{storage_path}")
+        storage_request("GET", f"/object/info/{VIDEO_BUCKET}/{storage_path}")
         conn.execute("INSERT INTO exchange_videos(exchange_id,uploader_id,skill,title,filename,original_name,chapters) VALUES(?,?,?,?,?,?,?)",
                      (exchange_id, user["id"], skill, title, storage_path, original, json.dumps(chapters)))
         conn.commit()
