@@ -230,7 +230,7 @@ def parse_video_chapters(raw_chapters, minimum=2):
         if len(parts) != 2 or not parts[1].strip():
             raise ValueError(f"Chapter line {line_number} must use: 00:00 | Topic name.")
         stamp = parts[0].strip()
-        match = re.fullmatch(r"(?:(\\d{1,2}):)?([0-5]?\\d):([0-5]\\d)", stamp)
+        match = re.fullmatch(r"(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)", stamp)
         if not match:
             raise ValueError(f"Invalid timestamp on chapter line {line_number}. Use MM:SS or HH:MM:SS.")
         hours = int(match.group(1) or 0)
