@@ -667,7 +667,7 @@ def complete_exchange_video_upload(exchange_id):
         return jsonify(success=False, message="Please log in first."), 401
     data = request.get_json(silent=True) or {}
     storage_path = str(data.get("storage_path", ""))
-    if not re.fullmatch(rf"exchange-storage/{exchange_id}/{user['id']}/[a-f0-9]+\\.(mp4|webm|mov|m4v)", storage_path):
+    if not re.fullmatch(rf"exchange-storage/{exchange_id}/{user['id']}/[a-f0-9]+\.(mp4|webm|mov|m4v)", storage_path):
         return jsonify(success=False, message="Invalid upload reference."), 400
     title = str(data.get("title", "")).strip()[:100]
     skill = str(data.get("skill", "")).strip()[:80]
