@@ -14,27 +14,38 @@ if(testForm){
   const testPreview=$("#adminTestVideoPreview");
   const testPlayer=$("#adminTestVideoPlayer");
   const testSubmit=$("#adminTestVideoSubmit");
+  async function showTestPreview(data){
+    testPlayer.pause();testPlayer.removeAttribute("src");testPlayer.load();
+    testPlayer.src=data.preview_url;$("#adminTestVideoPreviewTitle").textContent=data.title;
+    const chapterBox=$("#adminTestVideoChapterButtons");
+    chapterBox.innerHTML=data.chapters.map(chapter=>'<div class="admin-check"><button type="button" class="btn outline admin-test-chapter" data-seconds="'+Number(chapter.seconds)+'">'+safe(chapter.timestamp)+' · '+safe(chapter.title)+'</button></div>').join("");
+    chapterBox.querySelectorAll(".admin-test-chapter").forEach(button=>button.addEventListener("click",()=>{
+      const seek=()=>{testPlayer.currentTime=Number(button.dataset.seconds);const playPromise=testPlayer.play();if(playPromise&&typeof playPromise.catch==="function")playPromise.catch(()=>{});};
+      if(testPlayer.readyState>=1)seek();else testPlayer.addEventListener("loadedmetadata",seek,{once:true});
+    }));
+    testPreview.hidden=false;
+    testStatus.textContent="Test video ready. File: "+data.filename;
+  }
   testForm.addEventListener("submit",async event=>{
     event.preventDefault();
     const file=$("#adminTestVideoFile").files[0];
     if(!file){testStatus.textContent="Choose a video file first.";return}
-    if(file.size>100*1024*1024){testStatus.textContent="The video must be 100 MB or smaller.";return}
-    testSubmit.disabled=true;testSubmit.textContent="Uploading…";testStatus.textContent="Uploading and validating your test video…";
+    if(file.size>50*1024*1024){testStatus.textContent="The video must be 50 MB or smaller. Compress it before uploading.";return}
+    testSubmit.disabled=true;testSubmit.textContent="Preparing upload…";testStatus.textContent="Preparing secure upload to Supabase Storage…";
     try{
       const formData=new FormData(testForm);
-      const data=await adminApi("/api/admin/test-video",{method:"POST",body:formData});
-      testPlayer.pause();testPlayer.removeAttribute("src");testPlayer.load();
-      testPlayer.src=data.preview_url;$("#adminTestVideoPreviewTitle").textContent=data.title;
-      const chapterBox=$("#adminTestVideoChapterButtons");
-      chapterBox.innerHTML=data.chapters.map((chapter,index)=>'<div class="admin-check"><button type="button" class="btn outline admin-test-chapter" data-seconds="'+Number(chapter.seconds)+'">'+safe(chapter.timestamp)+' · '+safe(chapter.title)+'</button></div>').join("");
-      chapterBox.querySelectorAll(".admin-test-chapter").forEach(button=>button.addEventListener("click",()=>{
-        testPlayer.currentTime=Number(button.dataset.seconds);
-        const playPromise=testPlayer.play();if(playPromise&&typeof playPromise.catch==="function")playPromise.catch(()=>{});
-      }));
-      testPreview.hidden=false;testStatus.textContent=data.message+" File: "+data.filename;
+      const prepared=await adminApi("/api/admin/test-video/upload-url",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:formData.get("title"),filename:file.name,file_size:file.size,content_type:file.type,chapters:formData.get("chapters")})});
+      testSubmit.textContent="Uploading to storage…";
+      const uploaded=await fetch(prepared.upload_url,{method:"PUT",headers:{"Content-Type":prepared.content_type},body:file});
+      if(!uploaded.ok){const detail=await uploaded.text();throw new Error("Supabase upload failed ("+uploaded.status+"). "+detail.slice(0,180))}
+      testSubmit.textContent="Saving test details…";
+      const saved=await adminApi("/api/admin/test-video/complete-upload",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({storage_path:prepared.storage_path,title:prepared.title,filename:prepared.filename,chapters:prepared.chapters})});
+      await showTestPreview(saved);
+      testStatus.textContent=saved.message+" File: "+saved.filename;
     }catch(error){testStatus.textContent=error.message}
     finally{testSubmit.disabled=false;testSubmit.textContent="Upload test video"}
   });
+  adminApi("/api/admin/test-video/preview").then(showTestPreview).catch(()=>{});
   $("#adminTestVideoClear").addEventListener("click",async()=>{
     try{const data=await adminApi("/api/admin/test-video/clear",{method:"POST"});testPlayer.pause();testPlayer.removeAttribute("src");testPlayer.load();testPreview.hidden=true;testStatus.textContent=data.message;testForm.reset()}
     catch(error){testStatus.textContent=error.message}
