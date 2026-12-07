@@ -297,7 +297,7 @@ def complete_admin_test_video_upload():
         return jsonify(success=False, message="Administrator access is required."), 403
     data = request.get_json(silent=True) or {}
     storage_path = str(data.get("storage_path", ""))
-    if not re.fullmatch(rf"admin-tests/{user['id']}/[a-f0-9]+\\.(mp4|webm|mov|m4v)", storage_path):
+    if not re.fullmatch(rf"admin-tests/{user['id']}/[a-f0-9]+\.(mp4|webm|mov|m4v)", storage_path):
         return jsonify(success=False, message="Invalid test upload reference."), 400
     title = str(data.get("title", "")).strip()[:120]
     original = secure_filename(str(data.get("filename", "")))
@@ -333,7 +333,7 @@ def get_admin_test_video_preview():
     if not is_admin_user(user):
         return jsonify(success=False, message="Administrator access is required."), 403
     storage_path = session.get("admin_test_video_path")
-    if not storage_path or not re.fullmatch(rf"admin-tests/{user['id']}/[a-f0-9]+\\.(mp4|webm|mov|m4v)", storage_path):
+    if not storage_path or not re.fullmatch(rf"admin-tests/{user['id']}/[a-f0-9]+\.(mp4|webm|mov|m4v)", storage_path):
         return jsonify(success=False, message="No test video is saved in this session."), 404
     try:
         return jsonify(success=True, title=session.get("admin_test_video_title", "Test video"),
