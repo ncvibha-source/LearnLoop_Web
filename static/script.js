@@ -244,7 +244,7 @@ async function loadExchanges(){
     const peerVideos=ex.videos.filter(v=>v.uploader_id!==(ex.is_requester?ex.requester_id:ex.peer_id));
     const refreshCompletionState=()=>{const allWatched=peerVideos.length>0&&peerVideos.every(v=>v.watched_by_me);doneBtn.disabled=!allWatched;doneText.textContent=allWatched?"You have watched all your peer videos. You can now mark your learning complete.":"Watch all your peer teaching videos to the end before completing your learning.";};
     refreshCompletionState();
-    doneBtn.onclick=async()=>{doneBtn.disabled=true;try{const r=await api(`/api/exchanges/${ex.id}/complete`,{method:"POST",body:JSON.stringify({})});toast(r.message);loadExchanges()}catch(err){toast(err.message)}finally{doneBtn.disabled=false}};
+    doneBtn.onclick=async()=>{if(!peerVideos.length||!peerVideos.every(v=>v.watched_by_me)){toast("Please watch all peer teaching videos to the end before completing your learning.");return;}const confirmed=window.confirm("Are you sure you want to mark your learning complete?\n\nPlease make sure you have watched all your peer’s teaching videos. Your completion will be recorded.");if(!confirmed)return;doneBtn.disabled=true;doneBtn.textContent="Saving completion…";try{const r=await api(`/api/exchanges/${ex.id}/complete`,{method:"POST",body:JSON.stringify({})});toast(r.message);loadExchanges()}catch(err){toast(err.message)}finally{doneBtn.disabled=false;doneBtn.textContent="Mark my learning complete"}};
     finish.append(doneText,doneBtn);card.appendChild(finish);
    } else if(ex.status==="pending"&&ex.is_requester){const p=document.createElement("p");p.textContent="Waiting for the other student to accept. Video uploads unlock after acceptance.";card.appendChild(p)}
    host.appendChild(card);
