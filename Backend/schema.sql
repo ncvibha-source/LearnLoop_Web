@@ -81,9 +81,13 @@ CREATE TABLE IF NOT EXISTS lesson_completions (
 CREATE TABLE IF NOT EXISTS exchange_video_views (
     video_id BIGINT NOT NULL REFERENCES exchange_videos(id) ON DELETE CASCADE,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    completed_at TEXT DEFAULT CURRENT_TIMESTAMP::text,
+    position_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+    duration_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+    completed_at TEXT DEFAULT NULL,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP::text,
     PRIMARY KEY (video_id, user_id)
 );
+ALTER TABLE exchange_video_views ENABLE ROW LEVEL SECURITY;
 CREATE TABLE IF NOT EXISTS exchange_completions (
     exchange_id BIGINT NOT NULL REFERENCES peer_exchanges(id) ON DELETE CASCADE,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
