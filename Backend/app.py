@@ -91,6 +91,9 @@ def init_db():
     conn = db()
     # Safe, idempotent migration for timestamped chapters on existing Supabase databases.
     conn.execute("ALTER TABLE exchange_videos ADD COLUMN IF NOT EXISTS chapters TEXT NOT NULL DEFAULT '[]'")
+    conn.execute("ALTER TABLE exchange_video_views ADD COLUMN IF NOT EXISTS position_seconds DOUBLE PRECISION NOT NULL DEFAULT 0")
+    conn.execute("ALTER TABLE exchange_video_views ADD COLUMN IF NOT EXISTS duration_seconds DOUBLE PRECISION NOT NULL DEFAULT 0")
+    conn.execute("ALTER TABLE exchange_video_views ADD COLUMN IF NOT EXISTS updated_at TEXT DEFAULT CURRENT_TIMESTAMP::text")
     conn.execute("""CREATE TABLE IF NOT EXISTS exchange_video_views (
         video_id BIGINT NOT NULL REFERENCES exchange_videos(id) ON DELETE CASCADE,
         user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -614,8 +617,10 @@ def list_exchanges():
             video_item=dict(video_row)
             try: video_item["chapters"]=json.loads(video_item.get("chapters") or "[]")
             except (TypeError,ValueError): video_item["chapters"]=[]
-            watched=conn.execute("SELECT 1 FROM exchange_video_views WHERE video_id=? AND user_id=?",(video_item["id"],user["id"])).fetchone()
-            video_item["watched_by_me"]=bool(watched)
+            watched=conn.execute("SELECT position_seconds,duration_seconds,completed_at,updated_at FROM exchange_video_views WHERE video_id=? AND user_id=?",(video_item["id"],user["id"])).fetchone()
+            video_item["watched_by_me"]=bool(watched and watched["completed_at"])
+            video_item["watch_position_seconds"]=float(watched["position_seconds"] or 0) if watched else 0
+            video_item["watch_duration_seconds"]=float(watched["duration_seconds"] or 0) if watched else 0
             item["videos"].append(video_item)
         result.append(item)
     conn.close(); return jsonify(success=True,exchanges=result)
@@ -742,10 +747,49 @@ def complete_exchange_video_upload(exchange_id):
     return jsonify(success=True, message="Video uploaded to your private skill exchange.")
 
 
+@app.post("/api/exchanges/<int:exchange_id>/videos/<int:video_id>/progress")
+def save_exchange_video_progress(exchange_id, video_id):
+    user=current_user()
+    if not user: return jsonify(success=False,message="Please log in first."),401
+    data=request.get_json(silent=True) or {}
+    try:
+        position=max(0.0,float(data.get("position_seconds",0)))
+        duration=max(0.0,float(data.get("duration_seconds",0)))
+    except (TypeError,ValueError):
+        return jsonify(success=False,message="Invalid video progress."),400
+    if duration <= 0 or position > duration + 2:
+        return jsonify(success=False,message="Invalid video playback position."),400
+    position=min(position,duration)
+    conn=db()
+    ex=exchange_for_user(conn,exchange_id,user["id"])
+    video=conn.execute("SELECT uploader_id FROM exchange_videos WHERE id=? AND exchange_id=?",(video_id,exchange_id)).fetchone() if ex and ex["status"]=="accepted" else None
+    if not video:
+        conn.close(); return jsonify(success=False,message="Video not found in this accepted exchange."),404
+    if video["uploader_id"]==user["id"]:
+        conn.close(); return jsonify(success=False,message="You do not need to track your own video."),403
+    conn.execute("""INSERT INTO exchange_video_views(video_id,user_id,position_seconds,duration_seconds,updated_at)
+        VALUES(?,?,?,?,CURRENT_TIMESTAMP::text)
+        ON CONFLICT(video_id,user_id) DO UPDATE SET
+        position_seconds=GREATEST(exchange_video_views.position_seconds,EXCLUDED.position_seconds),
+        duration_seconds=GREATEST(exchange_video_views.duration_seconds,EXCLUDED.duration_seconds),
+        updated_at=CURRENT_TIMESTAMP::text""",(video_id,user["id"],position,duration))
+    conn.commit(); conn.close()
+    return jsonify(success=True,position_seconds=position,duration_seconds=duration)
+
+
 @app.post("/api/exchanges/<int:exchange_id>/videos/<int:video_id>/watched")
 def mark_exchange_video_watched(exchange_id,video_id):
     user=current_user()
     if not user: return jsonify(success=False,message="Please log in first."),401
+    data=request.get_json(silent=True) or {}
+    try:
+        position=float(data.get("position_seconds",0))
+        duration=float(data.get("duration_seconds",0))
+        played_ratio=float(data.get("played_ratio",0))
+    except (TypeError,ValueError):
+        return jsonify(success=False,message="Invalid completion details."),400
+    if duration <= 0 or position < duration - 2 or played_ratio < 0.9:
+        return jsonify(success=False,message="Play at least 90% of the video through to the end before marking it watched."),400
     conn=db()
     ex=exchange_for_user(conn,exchange_id,user["id"])
     video=conn.execute("SELECT uploader_id FROM exchange_videos WHERE id=? AND exchange_id=?",(video_id,exchange_id)).fetchone() if ex and ex["status"]=="accepted" else None
@@ -753,7 +797,13 @@ def mark_exchange_video_watched(exchange_id,video_id):
         conn.close(); return jsonify(success=False,message="Video not found in this accepted exchange."),404
     if video["uploader_id"]==user["id"]:
         conn.close(); return jsonify(success=False,message="You must watch your peer video, not your own."),403
-    conn.execute("INSERT INTO exchange_video_views(video_id,user_id) VALUES(?,?) ON CONFLICT(video_id,user_id) DO NOTHING",(video_id,user["id"]))
+    conn.execute("""INSERT INTO exchange_video_views(video_id,user_id,position_seconds,duration_seconds,completed_at,updated_at)
+        VALUES(?,?,?,?,CURRENT_TIMESTAMP::text,CURRENT_TIMESTAMP::text)
+        ON CONFLICT(video_id,user_id) DO UPDATE SET
+        position_seconds=GREATEST(exchange_video_views.position_seconds,EXCLUDED.position_seconds),
+        duration_seconds=GREATEST(exchange_video_views.duration_seconds,EXCLUDED.duration_seconds),
+        completed_at=COALESCE(exchange_video_views.completed_at,CURRENT_TIMESTAMP::text),
+        updated_at=CURRENT_TIMESTAMP::text""",(video_id,user["id"],position,duration))
     conn.commit(); conn.close()
     return jsonify(success=True,message="Video marked as watched.")
 
