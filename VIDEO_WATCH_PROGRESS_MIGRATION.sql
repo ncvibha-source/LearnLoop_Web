@@ -6,7 +6,8 @@ ALTER TABLE public.exchange_video_views
 
 -- Existing completion timestamps remain unchanged; new progress rows are not completed.
 ALTER TABLE public.exchange_video_views
-    ALTER COLUMN completed_at DROP NOT NULL;
+    ALTER COLUMN completed_at DROP NOT NULL,
+    ALTER COLUMN completed_at SET DEFAULT NULL;
 
 -- Keep direct Data API access blocked. The LearnLoop Flask backend uses its
 -- server-side PostgreSQL connection; do not expose this table to browser clients.
