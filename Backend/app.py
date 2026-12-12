@@ -998,7 +998,7 @@ def complete_exchange(exchange_id):
         conn.close(); return jsonify(success=False,message="Your peer must upload at least one teaching video before you can complete this exchange."),400
     unwatched=conn.execute("""SELECT COUNT(*) FROM exchange_videos v
         LEFT JOIN exchange_video_views w ON w.video_id=v.id AND w.user_id=?
-        WHERE v.exchange_id=? AND v.uploader_id=? AND w.video_id IS NULL""",(user["id"],exchange_id,peer_id)).fetchone()[0]
+        WHERE v.exchange_id=? AND v.uploader_id=? AND w.completed_at IS NULL""",(user["id"],exchange_id,peer_id)).fetchone()[0]
     if unwatched:
         conn.close(); return jsonify(success=False,message=f"Watch all {peer_video_count} peer video(s) to the end before marking learning complete."),400
     conn.execute("INSERT INTO exchange_completions(exchange_id,user_id) VALUES(?,?) ON CONFLICT(exchange_id,user_id) DO NOTHING",(exchange_id,user["id"])); conn.commit()
